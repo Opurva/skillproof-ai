@@ -1,0 +1,49 @@
+# --- Node / pnpm ---
+node_modules/
+.pnpm-store/
+.next/
+out/
+dist/
+build/
+coverage/
+*.tsbuildinfo
+.turbo/
+
+# --- Python / Poetry ---
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+*.cover
+
+# --- Env files ---
+.env
+.env.*
+!.env.example
+
+# --- Docker ---
+*.pid
+
+# --- Editors / OS ---
+.vscode/*
+!.vscode/extensions.json
+.idea/
+.DS_Store
+Thumbs.db
+
+# --- Logs ---
+*.log
+logs/
+
+# --- Playwright ---
+apps/web/test-results/
+apps/web/playwright-report/
+apps/web/blob-report/
+
+# --- Alembic (keep versions dir tracked, ignore local db files) ---
+*.sqlite3

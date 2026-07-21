@@ -1,0 +1,20 @@
+{
+  "name": "skillproof-ai",
+  "private": true,
+  "version": "0.1.0",
+  "description": "SkillProof AI monorepo root — orchestrates the web app and shared TS packages via pnpm workspaces. The Python API is managed separately via Poetry in apps/api.",
+  "engines": {
+    "node": ">=20.11.0",
+    "pnpm": ">=9.0.0"
+  },
+  "scripts": {
+    "dev:web": "pnpm --filter @skillproof/web dev",
+    "build:web": "pnpm --filter @skillproof/web build",
+    "start:web": "pnpm --filter @skillproof/web start",
+    "lint:web": "pnpm --filter @skillproof/web lint",
+    "typecheck:web": "pnpm --filter @skillproof/web typecheck",
+    "test:web": "pnpm --filter @skillproof/web test",
+    "test:e2e:web": "pnpm --filter @skillproof/web test:e2e",
+    "build:packages": "pnpm --filter \"./packages/**\" build"
+  }
+}
