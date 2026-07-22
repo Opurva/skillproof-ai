@@ -19,6 +19,7 @@ redis = "5.0.8"
 celery = "5.4.0"
 python-dotenv = "1.0.1"
 httpx = "0.27.2"
+email-validator = "2.2.0"
 
 [tool.poetry.group.dev.dependencies]
 pytest = "8.3.3"
