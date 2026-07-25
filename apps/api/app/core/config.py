@@ -10,8 +10,16 @@ typed, and testable.
 from functools import lru_cache
 from typing import List
 
-from pydantic import Field, field_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Obviously-insecure placeholder — never valid in production. Settings still
+# needs *some* default so `Settings()` remains importable in dev/tests without
+# extra setup (every module in this codebase calls get_settings() at import
+# time). The model validator below refuses to boot with this value — or with
+# any secret under the minimum length — when APP_ENV is "production".
+_INSECURE_DEFAULT_JWT_SECRET = "dev-insecure-secret-change-me"
+_MIN_PRODUCTION_JWT_SECRET_LENGTH = 32
 
 
 class Settings(BaseSettings):
@@ -43,6 +51,22 @@ class Settings(BaseSettings):
         default="redis://redis:6379/2", alias="CELERY_RESULT_BACKEND"
     )
 
+    # --- Authentication (JWT) ---
+    # JWT_SECRET_KEY has no production-safe default — see
+    # validate_production_jwt_secret below, which refuses to start in
+    # production with the placeholder or with a too-short secret.
+    jwt_secret_key: str = Field(
+        default=_INSECURE_DEFAULT_JWT_SECRET, alias="JWT_SECRET_KEY"
+    )
+    # Only HS256 is supported by this application (see
+    # validate_jwt_algorithm below) — not an arbitrary environment-configured
+    # algorithm, to avoid ever accidentally accepting "none" or a mismatched
+    # asymmetric algorithm.
+    jwt_algorithm: str = Field(default="HS256", alias="JWT_ALGORITHM")
+    access_token_expire_minutes: int = Field(
+        default=30, alias="ACCESS_TOKEN_EXPIRE_MINUTES", gt=0
+    )
+
     # --- CORS ---
     # Raw comma-separated string from the environment; parsed into a list below.
     backend_cors_origins: str = Field(
@@ -72,6 +96,33 @@ class Settings(BaseSettings):
         if value not in allowed:
             raise ValueError(f"APP_ENV must be one of {allowed}, got '{value}'")
         return value
+
+    @field_validator("jwt_algorithm")
+    @classmethod
+    def validate_jwt_algorithm(cls, value: str) -> str:
+        if value != "HS256":
+            raise ValueError(
+                f"JWT_ALGORITHM must be 'HS256' (the only algorithm this "
+                f"application supports), got '{value}'"
+            )
+        return value
+
+    @model_validator(mode="after")
+    def validate_production_jwt_secret(self) -> "Settings":
+        if self.app_env == "production":
+            secret = self.jwt_secret_key.strip()
+            if secret == _INSECURE_DEFAULT_JWT_SECRET:
+                raise ValueError(
+                    "JWT_SECRET_KEY must be set to a real secret when "
+                    "APP_ENV=production (the development placeholder is not allowed)."
+                )
+            if len(secret) < _MIN_PRODUCTION_JWT_SECRET_LENGTH:
+                raise ValueError(
+                    f"JWT_SECRET_KEY must be at least "
+                    f"{_MIN_PRODUCTION_JWT_SECRET_LENGTH} non-whitespace characters "
+                    "when APP_ENV=production."
+                )
+        return self
 
 
 @lru_cache
