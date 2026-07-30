@@ -1,9 +1,8 @@
-"""Pydantic schemas for authentication tokens and registration.
+"""Pydantic schemas for authentication requests and tokens.
 
-Scope note (Module 1 - Part 2 added TokenPayload only). Module 1 - Part 3
-adds `RegisterRequest` — the registration endpoint's input schema. The
-endpoint's response reuses `schemas.user.UserRead` directly rather than a
-new response schema, since that already excludes `hashed_password`.
+Module 1 - Part 2 introduced TokenPayload.
+Module 1 - Part 3 introduced RegisterRequest.
+Module 1 - Part 4 introduces LoginRequest and TokenResponse.
 """
 
 from datetime import datetime
@@ -13,7 +12,7 @@ from pydantic import BaseModel, EmailStr, Field, field_validator
 
 
 class TokenPayload(BaseModel):
-    """Decoded JWT access token claims."""
+    """Decoded JWT access-token claims."""
 
     sub: str
     exp: datetime
@@ -22,14 +21,7 @@ class TokenPayload(BaseModel):
 
 
 class RegisterRequest(BaseModel):
-    """Input schema for POST /api/v1/auth/register.
-
-    Deliberately narrower than `schemas.user.UserCreate` — that schema
-    requires a client-supplied `username`, but this endpoint's request
-    body intentionally does not collect one (see
-    `AuthService._generate_username` for how a username is derived
-    server-side instead).
-    """
+    """Input schema for POST /api/v1/auth/register."""
 
     email: EmailStr
     password: str = Field(min_length=8, max_length=128)
@@ -43,3 +35,22 @@ class RegisterRequest(BaseModel):
             raise ValueError("full_name must not be blank")
         return stripped
 
+
+class LoginRequest(BaseModel):
+    """Input schema for POST /api/v1/auth/login.
+
+    Login does not enforce registration password-complexity rules.
+    It only ensures that a password value was provided and that its
+    maximum length remains compatible with registration.
+    """
+
+    email: EmailStr
+    password: str = Field(min_length=1, max_length=128)
+
+
+class TokenResponse(BaseModel):
+    """Successful authentication response containing a JWT access token."""
+
+    access_token: str
+    token_type: Literal["bearer"] = "bearer"
+    expires_in: int = Field(gt=0)

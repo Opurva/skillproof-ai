@@ -12,3 +12,15 @@ class DuplicateEmailError(Exception):
     def __init__(self, email: str) -> None:
         super().__init__(f"A user with email '{email}' already exists.")
         self.email = email
+
+
+class InvalidCredentialsError(Exception):
+    """Raised when login credentials are invalid.
+
+    The message is deliberately generic so callers do not reveal whether
+    the email exists, whether the password was incorrect, or whether the
+    account is inactive.
+    """
+
+    def __init__(self) -> None:
+        super().__init__("Invalid email or password")

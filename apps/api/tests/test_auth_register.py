@@ -272,3 +272,4 @@ async def test_register_endpoint_rejects_blank_full_name(client: AsyncClient) ->
     payload = {**VALID_PAYLOAD, "full_name": "   "}
     response = await client.post("/api/v1/auth/register", json=payload)
     assert response.status_code == 422
+

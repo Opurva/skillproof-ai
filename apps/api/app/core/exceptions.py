@@ -8,6 +8,7 @@ correlated with server logs.
 """
 
 import logging
+from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.exceptions import RequestValidationError
@@ -19,26 +20,54 @@ from app.schemas.common import ErrorBody, ErrorDetail, ErrorResponse
 logger = logging.getLogger("skillproof.errors")
 
 
-def _error_json(code: str, message: str, status_code: int, details=None) -> JSONResponse:
+def _error_json(
+    code: str,
+    message: str,
+    status_code: int,
+    details: Any = None,
+    headers: dict[str, str] | None = None,
+) -> JSONResponse:
+    """Build the project's standard JSON error response.
+
+    Optional HTTP headers are preserved so exceptions such as 401
+    responses can include headers like `WWW-Authenticate`.
+    """
     body = ErrorResponse(
-        error=ErrorBody(code=code, message=message, details=details),
+        error=ErrorBody(
+            code=code,
+            message=message,
+            details=details,
+        ),
         request_id=request_id_ctx_var.get() or None,
     )
-    return JSONResponse(status_code=status_code, content=body.model_dump(mode="json"))
+
+    return JSONResponse(
+        status_code=status_code,
+        content=body.model_dump(mode="json"),
+        headers=headers,
+    )
 
 
 def register_exception_handlers(app: FastAPI) -> None:
+    """Register all application-level exception handlers."""
+
     @app.exception_handler(RequestValidationError)
     async def validation_exception_handler(
-        request: Request, exc: RequestValidationError
+        request: Request,
+        exc: RequestValidationError,
     ) -> JSONResponse:
         details = [
             ErrorDetail(
-                field=".".join(str(loc) for loc in err["loc"] if loc != "body"),
-                message=err["msg"],
+                field=".".join(
+                    str(location)
+                    for location in error["loc"]
+                    if location != "body"
+                ),
+                message=error["msg"],
             )
-            for err in exc.errors()
+            for error in exc.errors()
         ]
+
         return _error_json(
             code="VALIDATION_ERROR",
             message="Request validation failed.",
@@ -47,16 +76,27 @@ def register_exception_handlers(app: FastAPI) -> None:
         )
 
     @app.exception_handler(HTTPException)
-    async def http_exception_handler(request: Request, exc: HTTPException) -> JSONResponse:
+    async def http_exception_handler(
+        request: Request,
+        exc: HTTPException,
+    ) -> JSONResponse:
         return _error_json(
             code=_code_for_status(exc.status_code),
             message=str(exc.detail),
             status_code=exc.status_code,
+            headers=exc.headers,
         )
 
     @app.exception_handler(Exception)
-    async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
-        logger.exception("Unhandled exception", extra={"path": request.url.path})
+    async def unhandled_exception_handler(
+        request: Request,
+        exc: Exception,
+    ) -> JSONResponse:
+        logger.exception(
+            "Unhandled exception",
+            extra={"path": request.url.path},
+        )
+
         return _error_json(
             code="INTERNAL_SERVER_ERROR",
             message="An unexpected error occurred.",
@@ -65,6 +105,7 @@ def register_exception_handlers(app: FastAPI) -> None:
 
 
 def _code_for_status(status_code: int) -> str:
+    """Map HTTP status codes to stable application error codes."""
     mapping = {
         400: "BAD_REQUEST",
         401: "UNAUTHORIZED",
@@ -74,4 +115,5 @@ def _code_for_status(status_code: int) -> str:
         422: "VALIDATION_ERROR",
         429: "RATE_LIMITED",
     }
+
     return mapping.get(status_code, "ERROR")

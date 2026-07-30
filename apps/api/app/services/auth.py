@@ -1,11 +1,8 @@
-"""Authentication business logic: registration.
+"""Authentication business logic: registration and login.
 
-This service owns the transactional boundary for registration — the
-repository only flushes (surfacing constraint violations early); this
-service commits on success and rolls back on failure. It also owns
-password hashing and email normalization, neither of which belong in the
-repository (database-focused only) or the router (thin, HTTP-focused
-only).
+This service owns authentication business rules and transaction
+boundaries. Repositories remain database-focused, routers remain
+HTTP-focused, and cryptographic primitives remain in core.security.
 """
 
 import secrets
@@ -13,32 +10,47 @@ import secrets
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.security import hash_password
-from app.exceptions.auth import DuplicateEmailError
+from app.core.config import get_settings
+from app.core.security import create_access_token, hash_password, verify_password
+from app.exceptions.auth import DuplicateEmailError, InvalidCredentialsError
 from app.models.user import User
 from app.repositories.user import UserRepository
-from app.schemas.auth import RegisterRequest
+from app.schemas.auth import LoginRequest, RegisterRequest, TokenResponse
+
+settings = get_settings()
+
+# Used when the submitted email does not exist. Verifying against a real
+# Argon2 hash reduces the timing difference between:
+# - unknown email
+# - known email with an incorrect password
+#
+# This hash is generated once when the module is imported, not once per
+# request.
+_DUMMY_PASSWORD_HASH = hash_password("skillproof-dummy-password-not-for-login")
 
 
 class AuthService:
-    """Business logic for authentication use cases (registration only, for now)."""
+    """Business logic for authentication use cases."""
 
-    def __init__(self, session: AsyncSession, repository: UserRepository | None = None) -> None:
+    def __init__(
+        self,
+        session: AsyncSession,
+        repository: UserRepository | None = None,
+    ) -> None:
         self._session = session
-        # `repository` is injectable so unit tests can supply a fake/mock
-        # without a real database session; production callers (see
-        # get_auth_service in app/api/v1/endpoints/auth.py) only ever pass
-        # `session` and let this default construct the real repository.
-        self._repository = repository if repository is not None else UserRepository(session)
+
+        # Repository injection allows unit tests to supply a fake/mock
+        # repository without requiring a real database.
+        self._repository = (
+            repository if repository is not None else UserRepository(session)
+        )
 
     async def register(self, payload: RegisterRequest) -> User:
         """Register a new user.
 
         Raises:
-            DuplicateEmailError: if the (normalized) email is already
-                registered — either detected by the pre-check, or by a
-                unique-constraint violation during insert (race
-                condition between the pre-check and the insert).
+            DuplicateEmailError: if the normalized email is already
+                registered or a database uniqueness race occurs.
         """
         normalized_email = payload.email.strip().lower()
 
@@ -57,34 +69,66 @@ class AuthService:
             created_user = await self._repository.create(user)
             await self._session.commit()
         except IntegrityError:
-            # Race condition: another request registered this email (or,
-            # in principle, generated a colliding username — see
-            # _generate_username) between our pre-check and this insert.
-            # Roll back the failed transaction and report it the same way
-            # as the pre-check case, without leaking the underlying
-            # database error.
             await self._session.rollback()
             raise DuplicateEmailError(normalized_email) from None
 
         return created_user
 
+    async def login(self, payload: LoginRequest) -> TokenResponse:
+        """Authenticate a user and issue a JWT access token.
+
+        Unknown emails, incorrect passwords, and inactive accounts all
+        produce the same domain exception to avoid revealing account
+        information.
+
+        Raises:
+            InvalidCredentialsError: when authentication fails.
+        """
+        normalized_email = payload.email.strip().lower()
+        user = await self._repository.get_by_email(normalized_email)
+
+        if user is None:
+            # Perform an Argon2 verification even when the email does not
+            # exist, reducing user-enumeration opportunities through
+            # response-time differences.
+            verify_password(payload.password, _DUMMY_PASSWORD_HASH)
+            raise InvalidCredentialsError
+
+        password_is_valid = verify_password(
+            payload.password,
+            user.hashed_password,
+        )
+
+        if not password_is_valid:
+            raise InvalidCredentialsError
+
+        # Supports the field when present without forcing a migration in
+        # projects whose current User model does not define is_active.
+        if not user.is_active:
+            raise InvalidCredentialsError()
+
+        access_token = create_access_token(subject=str(user.id))
+
+        return TokenResponse(
+            access_token=access_token,
+            token_type="bearer",
+            expires_in=settings.access_token_expire_minutes * 60,
+        )
+
     @staticmethod
     def _generate_username(email: str) -> str:
-        """Derive a username from the email's local part.
-
-        Module 1 - Part 3 scope note: registration only collects email,
-        password, and full_name (see RegisterRequest) — there is no
-        username input. The User model requires a unique username
-        (Module 1 - Part 1), so one is generated here: the email's local
-        part, sanitized, plus a short random suffix. The suffix makes
-        collisions negligible without an extra uniqueness-check query
-        (email uniqueness is already enforced by the pre-check above and
-        the database constraint). Revisit this if a later module wants
-        user-chosen or human-friendly usernames.
-        """
+        """Derive a unique-looking username from the email local part."""
         local_part = email.split("@", 1)[0]
-        sanitized = "".join(ch for ch in local_part if ch.isalnum() or ch == "_").lower()
+
+        sanitized = "".join(
+            character
+            for character in local_part
+            if character.isalnum() or character == "_"
+        ).lower()
+
         if len(sanitized) < 3:
             sanitized = f"user_{sanitized}"
+
         suffix = secrets.token_hex(4)
+
         return f"{sanitized[:40]}_{suffix}"[:50]
