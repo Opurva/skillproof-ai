@@ -112,8 +112,11 @@ def _code_for_status(status_code: int) -> str:
         403: "FORBIDDEN",
         404: "NOT_FOUND",
         409: "CONFLICT",
+        413: "PAYLOAD_TOO_LARGE",
+        415: "UNSUPPORTED_MEDIA_TYPE",
         422: "VALIDATION_ERROR",
         429: "RATE_LIMITED",
+        502: "BAD_GATEWAY",
     }
 
     return mapping.get(status_code, "ERROR")
